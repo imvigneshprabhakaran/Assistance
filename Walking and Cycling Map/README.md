@@ -4,6 +4,7 @@ A small, browser-based route planner for walking and cycling. Open `index.html` 
 
 ## What it shows
 
+- Switchable street, satellite imagery, and topographic map layers, plus a tilted 3D buildings view where building data is available.
 - Walking and cycling routes from a typed starting point or the browser's current location.
 - Nearby round-trip cycling suggestions to local parks, with estimated ride times from your current location.
 - Live, foreground navigation with a GPS position marker, route-following map, inferred turn prompts, optional spoken cues, remaining distance/ETA, and automatic rerouting after repeated off-route GPS readings.
@@ -14,6 +15,8 @@ A small, browser-based route planner for walking and cycling. Open `index.html` 
 ## Data sources and limitations
 
 - Map tiles, place search, and mapped signal locations: [OpenStreetMap](https://www.openstreetmap.org/copyright).
+- Interactive map rendering and 3D building geometry: [MapLibre GL JS](https://maplibre.org/) with [OpenFreeMap](https://openfreemap.org/). Satellite imagery: [Esri World Imagery](https://www.esri.com/). Terrain tiles: [OpenTopoMap](https://opentopomap.org/).
+- The 3D toggle tilts the map and extrudes mapped buildings; building coverage varies and it is not photorealistic 3D imagery.
 - Nearby park suggestions use [Nominatim](https://nominatim.org/) place search and are limited to named parks in the nearby map area.
 - Walking/cycling routing: [BRouter](https://brouter.de/), using its `trekking` and `fastbike` profiles.
 - Live navigation needs browser location permission and an HTTPS connection. Keep the page open while navigating; turn prompts are inferred from route geometry, and GPS accuracy, browser support, and data coverage can vary. This is not a substitute for paying attention to traffic and surroundings.

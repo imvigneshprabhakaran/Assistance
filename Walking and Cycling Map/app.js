@@ -12,6 +12,7 @@
   const navigationCard = $("#navigation-card");
   const navigationButton = $("#navigation-button");
   const voiceButton = $("#voice-button");
+  const threeDButton = document.getElementById("3d-button");
   const suggestions = $("#suggestions");
   const suggestionMessage = $("#suggestion-message");
   const suggestionList = $("#suggestion-list");
@@ -47,19 +48,21 @@
     82: ["Heavy showers", "🌧"], 85: ["Snow showers", "🌨"], 86: ["Heavy snow showers", "❄"],
     95: ["Thunderstorm", "⛈"], 96: ["Thunderstorm", "⛈"], 99: ["Thunderstorm", "⛈"],
   };
-  const map = L.map("map", { zoomControl: false, scrollWheelZoom: true }).setView([51.505, -0.09], 12);
-  L.control.zoom({ position: "bottomright" }).addTo(map);
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19,
-    attribution: "&copy; OpenStreetMap contributors",
-  }).addTo(map);
+  const streetStyleUrl = "https://tiles.openfreemap.org/styles/liberty";
+  const map = new maplibregl.Map({
+    container: "map",
+    style: streetStyleUrl,
+    center: [-0.09, 51.505],
+    zoom: 12,
+    attributionControl: false,
+    maxPitch: 60,
+  });
+  map.addControl(new maplibregl.NavigationControl({ showCompass: true, visualizePitch: true }), "bottom-right");
+  map.on("style.load", renderMapOverlays);
 
   let mode = "cycling";
   let effort = "medium";
   let originCoordinates = null;
-  let routeLayer = null;
-  let signalLayer = null;
-  let endpointLayer = null;
   let routeGeometry = null;
   let routeStart = null;
   let routeFinish = null;
@@ -71,7 +74,6 @@
   let navigationWakeLock = null;
   let wakeLockRequestPending = false;
   let userLocationMarker = null;
-  let locationAccuracyCircle = null;
   let isNavigating = false;
   let isRerouting = false;
   let voiceGuidanceEnabled = true;
@@ -81,6 +83,15 @@
   let navigationManeuvers = [];
   let spokenManeuverIndex = -1;
   let offRouteReadings = 0;
+  let activeMapStyle = "streets";
+  let mapStyleChangeId = 0;
+  let is3DEnabled = false;
+  let mapRouteEndpoints = [];
+  let signalCoordinates = [];
+  let userLocationCoordinates = null;
+  let userLocationHeading = null;
+  let userLocationAccuracy = null;
+  let mapMarkers = [];
 
   modeButtons.forEach((button) => button.addEventListener("click", () => {
     const previousMode = mode;
@@ -113,6 +124,10 @@
   $("#locate-button").addEventListener("click", locateUser);
   $("#map-locate-button").addEventListener("click", locateUser);
   $("#clear-button").addEventListener("click", clearRoute);
+  document.querySelectorAll(".map-style-button").forEach((button) => {
+    button.addEventListener("click", () => changeMapStyle(button.dataset.mapStyle));
+  });
+  threeDButton.addEventListener("click", toggle3DView);
   suggestButton.addEventListener("click", suggestNearbyRides);
   navigationButton.addEventListener("click", () => {
     if (isNavigating) stopNavigation("Navigation paused");
@@ -262,7 +277,7 @@
       if (requestId !== operationId) return;
       originCoordinates = start;
       originInput.value = "My current location";
-      map.setView([start[1], start[0]], 13);
+      map.easeTo({ center: start, zoom: 13 });
 
       const destinations = await fetchNearbyDestinations(start);
       if (requestId !== operationId) return;
@@ -474,25 +489,195 @@
     return feature.geometry;
   }
 
+  async function changeMapStyle(styleName) {
+    const changeId = ++mapStyleChangeId;
+    const previousStyle = activeMapStyle;
+    if (!["streets", "satellite", "terrain"].includes(styleName)) return;
+    activeMapStyle = styleName;
+    document.querySelectorAll(".map-style-button").forEach((button) => {
+      const selected = button.dataset.mapStyle === styleName;
+      button.classList.toggle("selected", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
+
+    try {
+      if (styleName === "streets") {
+        map.setStyle(streetStyleUrl, { diff: false });
+        $("#map-attribution").innerHTML = '<a href="https://openfreemap.org/" target="_blank" rel="noreferrer">© OpenFreeMap</a> · © OpenMapTiles · © OpenStreetMap · <a href="https://brouter.de/" target="_blank" rel="noreferrer">BRouter</a>';
+        return;
+      }
+
+      const response = await fetch(streetStyleUrl);
+      if (!response.ok) throw new Error(`Map style request returned HTTP ${response.status}`);
+      const style = await response.json();
+      if (changeId !== mapStyleChangeId) return;
+      style.sources = { ...style.sources };
+      style.layers = style.layers.filter((layer) =>
+        layer.id !== "background" && (layer.type === "symbol" || layer.type === "line" || layer.id === "building-3d"),
+      );
+      style.sources.wayfarerRaster = {
+        type: "raster",
+        tileSize: 256,
+        tiles: [styleName === "satellite"
+          ? "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
+          : "https://a.tile.opentopomap.org/{z}/{x}/{y}.png"],
+      };
+      style.layers.unshift({
+        id: "wayfarer-raster-base",
+        type: "raster",
+        source: "wayfarerRaster",
+        paint: { "raster-opacity": 1 },
+      });
+      map.setStyle(style, { diff: false });
+      $("#map-attribution").innerHTML = styleName === "satellite"
+        ? 'Imagery © <a href="https://www.esri.com/" target="_blank" rel="noreferrer">Esri, Maxar, Earthstar Geographics</a> · Map data © OpenStreetMap · <a href="https://brouter.de/" target="_blank" rel="noreferrer">BRouter</a>'
+        : '<a href="https://opentopomap.org/" target="_blank" rel="noreferrer">© OpenTopoMap (CC-BY-SA)</a> · © OpenStreetMap · <a href="https://brouter.de/" target="_blank" rel="noreferrer">BRouter</a>';
+    } catch (error) {
+      if (changeId !== mapStyleChangeId) return;
+      activeMapStyle = previousStyle;
+      document.querySelectorAll(".map-style-button").forEach((button) => {
+        const selected = button.dataset.mapStyle === previousStyle;
+        button.classList.toggle("selected", selected);
+        button.setAttribute("aria-pressed", String(selected));
+      });
+      mapStatus.textContent = `Couldn't load ${styleName} map tiles. Please try another map layer.`;
+      console.error("Map style change failed:", error);
+    }
+  }
+
+  function toggle3DView() {
+    is3DEnabled = !is3DEnabled;
+    const button = threeDButton;
+    button.classList.toggle("selected", is3DEnabled);
+    button.setAttribute("aria-pressed", String(is3DEnabled));
+    button.title = is3DEnabled ? "Return to a flat map view" : "Show extruded buildings in a tilted view";
+    map.easeTo({
+      pitch: is3DEnabled ? 55 : 0,
+      zoom: is3DEnabled ? Math.max(map.getZoom(), 15) : map.getZoom(),
+      duration: 500,
+    });
+  }
+
+  function renderMapOverlays() {
+    if (!map.isStyleLoaded()) return;
+    for (const layerId of ["wayfarer-accuracy-fill", "wayfarer-route-line", "wayfarer-signals"]) {
+      if (map.getLayer(layerId)) map.removeLayer(layerId);
+    }
+    for (const sourceId of ["wayfarer-accuracy", "wayfarer-route", "wayfarer-signals"]) {
+      if (map.getSource(sourceId)) map.removeSource(sourceId);
+    }
+    mapMarkers.forEach((marker) => marker.remove());
+    mapMarkers = [];
+    if (userLocationMarker) userLocationMarker.remove();
+    userLocationMarker = null;
+
+    if (userLocationCoordinates && Number.isFinite(userLocationAccuracy)) {
+      map.addSource("wayfarer-accuracy", {
+        type: "geojson",
+        data: locationAccuracyPolygon(userLocationCoordinates, userLocationAccuracy),
+      });
+      map.addLayer({
+        id: "wayfarer-accuracy-fill",
+        type: "fill",
+        source: "wayfarer-accuracy",
+        paint: {
+          "fill-color": "#367de0",
+          "fill-opacity": 0.12,
+          "fill-outline-color": "#367de0",
+        },
+      });
+    }
+    if (routeGeometry) {
+      map.addSource("wayfarer-route", {
+        type: "geojson",
+        data: { type: "Feature", properties: {}, geometry: routeGeometry },
+      });
+      map.addLayer({
+        id: "wayfarer-route-line",
+        type: "line",
+        source: "wayfarer-route",
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: { "line-color": "#39845b", "line-width": 5, "line-opacity": 0.95 },
+      });
+    }
+    if (signalCoordinates.length) {
+      map.addSource("wayfarer-signals", {
+        type: "geojson",
+        data: {
+          type: "FeatureCollection",
+          features: signalCoordinates.map(([longitude, latitude]) => ({
+            type: "Feature",
+            properties: {},
+            geometry: { type: "Point", coordinates: [longitude, latitude] },
+          })),
+        },
+      });
+      map.addLayer({
+        id: "wayfarer-signals",
+        type: "circle",
+        source: "wayfarer-signals",
+        paint: {
+          "circle-radius": 4,
+          "circle-color": "#e2a247",
+          "circle-stroke-color": "#fff",
+          "circle-stroke-width": 1.5,
+        },
+      });
+    }
+
+    for (const endpoint of mapRouteEndpoints) {
+      const element = document.createElement("span");
+      element.className = `custom-marker ${endpoint.kind}`;
+      const marker = new maplibregl.Marker({ element, anchor: "center" })
+        .setLngLat(endpoint.coordinates)
+        .addTo(map);
+      marker.getElement().title = endpoint.title;
+      mapMarkers.push(marker);
+    }
+    if (userLocationCoordinates) {
+      const element = document.createElement("span");
+      element.className = "user-location-marker";
+      element.innerHTML = '<span class="user-location-arrow" aria-hidden="true">▲</span>';
+      userLocationMarker = new maplibregl.Marker({ element, anchor: "center" })
+        .setLngLat(userLocationCoordinates)
+        .addTo(map);
+      const arrow = userLocationMarker.getElement().querySelector(".user-location-arrow");
+      if (Number.isFinite(userLocationHeading)) arrow.style.transform = `rotate(${userLocationHeading}deg)`;
+    }
+  }
+
+  function locationAccuracyPolygon([longitude, latitude], radiusMeters) {
+    const coordinates = [];
+    const longitudeScale = 111320 * Math.max(0.01, Math.cos(latitude * Math.PI / 180));
+    for (let index = 0; index <= 64; index += 1) {
+      const angle = index / 64 * Math.PI * 2;
+      coordinates.push([
+        longitude + Math.cos(angle) * radiusMeters / longitudeScale,
+        latitude + Math.sin(angle) * radiusMeters / 111320,
+      ]);
+    }
+    return {
+      type: "Feature",
+      properties: {},
+      geometry: { type: "Polygon", coordinates: [coordinates] },
+    };
+  }
+
   function drawRoute(geometry, start, finish) {
-    if (routeLayer) map.removeLayer(routeLayer);
-    if (signalLayer) map.removeLayer(signalLayer);
-    if (endpointLayer) map.removeLayer(endpointLayer);
-    const latLngs = geometry.coordinates.map(([lon, lat]) => [lat, lon]);
-    routeLayer = L.polyline(latLngs, {
-      color: "#39845b",
-      weight: 5,
-      opacity: 0.92,
-      lineCap: "round",
-      lineJoin: "round",
-    }).addTo(map);
-    const startIcon = L.divIcon({ className: "", html: '<span class="custom-marker start"></span>', iconSize: [16, 16], iconAnchor: [8, 8] });
-    const endIcon = L.divIcon({ className: "", html: '<span class="custom-marker end"></span>', iconSize: [16, 16], iconAnchor: [8, 8] });
-    endpointLayer = L.layerGroup([
-      L.marker([start[1], start[0]], { icon: startIcon, title: "Starting point" }),
-      L.marker([finish[1], finish[0]], { icon: endIcon, title: routeRoundTrip ? "Ride destination" : "Destination" }),
-    ]).addTo(map);
-    map.fitBounds(routeLayer.getBounds(), { padding: [55, 55], maxZoom: 15 });
+    signalCoordinates = [];
+    mapRouteEndpoints = [
+      { coordinates: start, kind: "start", title: "Starting point" },
+      { coordinates: finish, kind: "end", title: routeRoundTrip ? "Ride destination" : "Destination" },
+    ];
+    renderMapOverlays();
+    const coordinates = geometry.coordinates;
+    const bounds = coordinates.reduce((result, [longitude, latitude]) => ({
+      west: Math.min(result.west, longitude),
+      south: Math.min(result.south, latitude),
+      east: Math.max(result.east, longitude),
+      north: Math.max(result.north, latitude),
+    }), { west: Infinity, south: Infinity, east: -Infinity, north: -Infinity });
+    map.fitBounds([[bounds.west, bounds.south], [bounds.east, bounds.north]], { padding: 55, maxZoom: 15 });
   }
 
   function makeRoundTrip(geometry) {
@@ -725,37 +910,16 @@
   }
 
   function showUserLocation(latitude, longitude, accuracy, heading) {
-    const latLng = [latitude, longitude];
-    if (!userLocationMarker) {
-      userLocationMarker = L.marker(latLng, {
-        icon: L.divIcon({
-          className: "user-location-marker",
-          html: '<span class="user-location-arrow" aria-hidden="true">▲</span>',
-          iconSize: [25, 25],
-          iconAnchor: [12, 12],
-        }),
-        zIndexOffset: 1000,
-        title: "Your live location",
-      }).addTo(map);
-    } else {
-      userLocationMarker.setLatLng(latLng);
+    userLocationCoordinates = [longitude, latitude];
+    userLocationHeading = heading;
+    userLocationAccuracy = accuracy;
+    if (userLocationMarker) userLocationMarker.setLngLat(userLocationCoordinates);
+    if (map.getSource("wayfarer-accuracy")) {
+      map.getSource("wayfarer-accuracy").setData(locationAccuracyPolygon(userLocationCoordinates, accuracy));
     }
-    const arrow = userLocationMarker.getElement()?.querySelector(".user-location-arrow");
-    if (arrow && Number.isFinite(heading)) {
-      arrow.style.transform = `rotate(${heading}deg)`;
-    }
-    if (!locationAccuracyCircle) {
-      locationAccuracyCircle = L.circle(latLng, {
-        radius: accuracy,
-        className: "navigation-location-accuracy",
-        weight: 1,
-        interactive: false,
-      }).addTo(map);
-    } else {
-      locationAccuracyCircle.setLatLng(latLng);
-      locationAccuracyCircle.setRadius(accuracy);
-    }
-    if (isNavigating) map.panTo(latLng, { animate: true, duration: 0.35 });
+    const arrow = userLocationMarker?.getElement().querySelector(".user-location-arrow");
+    if (arrow && Number.isFinite(heading)) arrow.style.transform = `rotate(${heading}deg)`;
+    if (isNavigating) map.easeTo({ center: userLocationCoordinates, duration: 350 });
   }
 
   function findRouteProgress(longitude, latitude) {
@@ -992,16 +1156,8 @@
       distanceToRouteMeters(signal.lon, signal.lat, coordinates) <= 35,
     );
     $("#signals-value").textContent = String(signals.length);
-    if (signalLayer) map.removeLayer(signalLayer);
-    const signalIcon = L.divIcon({
-      className: "signal-marker",
-      html: '<span class="signal-dot" aria-hidden="true"></span>',
-      iconSize: [10, 10],
-      iconAnchor: [5, 5],
-    });
-    signalLayer = L.layerGroup(signals.map((signal) =>
-      L.marker([signal.lat, signal.lon], { icon: signalIcon, title: "OpenStreetMap traffic signal" }),
-    )).addTo(map);
+    signalCoordinates = signals.map((signal) => [signal.lon, signal.lat]);
+    renderMapOverlays();
   }
 
   function distanceToRouteMeters(longitude, latitude, coordinates) {
@@ -1048,7 +1204,7 @@
     try {
       originCoordinates = await getCurrentLocation();
       originInput.value = "My current location";
-      map.setView([originCoordinates[1], originCoordinates[0]], 14);
+      map.easeTo({ center: originCoordinates, zoom: 14 });
       mapStatus.textContent = "Starting point set to your location";
     } catch (error) {
       mapStatus.textContent = "Your next adventure starts here";
@@ -1063,14 +1219,12 @@
     routeStart = null;
     routeFinish = null;
     routeRoundTrip = false;
-    if (routeLayer) map.removeLayer(routeLayer);
-    if (signalLayer) map.removeLayer(signalLayer);
-    if (endpointLayer) map.removeLayer(endpointLayer);
-    if (userLocationMarker) map.removeLayer(userLocationMarker);
-    if (locationAccuracyCircle) map.removeLayer(locationAccuracyCircle);
-    routeLayer = signalLayer = endpointLayer = null;
-    userLocationMarker = null;
-    locationAccuracyCircle = null;
+    mapRouteEndpoints = [];
+    signalCoordinates = [];
+    userLocationCoordinates = null;
+    userLocationHeading = null;
+    userLocationAccuracy = null;
+    renderMapOverlays();
     modeButtons.forEach((button) => { button.disabled = false; });
     setLoading(false);
     results.hidden = true;
