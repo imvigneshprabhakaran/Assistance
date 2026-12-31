@@ -129,6 +129,32 @@
             </div>
           </div>
 
+          <section id="navigation-card" class="navigation-card" hidden>
+            <div class="navigation-heading">
+              <span class="eyebrow">LIVE NAVIGATION</span>
+              <span id="navigation-status" class="navigation-status" aria-live="polite">Route ready</span>
+            </div>
+            <div class="navigation-prompt">
+              <span id="navigation-turn-icon" class="navigation-turn-icon" aria-hidden="true">↑</span>
+              <div>
+                <span class="navigation-label">NEXT STEP</span>
+                <strong id="navigation-instruction" aria-live="polite">Start navigation for live directions</strong>
+                <span id="navigation-turn-distance" class="navigation-turn-distance">GPS updates while this page is open</span>
+              </div>
+            </div>
+            <div class="navigation-progress" aria-label="Route progress">
+              <div id="navigation-progress-fill"></div>
+            </div>
+            <div class="navigation-metrics">
+              <span>Remaining <strong id="navigation-remaining">—</strong></span>
+              <span>ETA <strong id="navigation-eta">—</strong></span>
+            </div>
+            <div class="navigation-actions">
+              <button id="navigation-button" class="navigation-button" type="button">Start live navigation</button>
+              <button id="voice-button" class="voice-button" type="button" aria-pressed="true" aria-label="Voice guidance on">Voice on</button>
+            </div>
+          </section>
+
           <section class="elevation-section">
             <div class="section-heading"><span>ROUTE ELEVATION</span><span id="elevation-range">—</span></div>
             <div id="elevation-chart" class="elevation-chart"><p>Elevation data is loading</p></div>
