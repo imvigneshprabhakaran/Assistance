@@ -6,8 +6,10 @@
     <meta name="theme-color" content="#f5f7f2">
     <title>Wayfarer — Walking & Cycling Routes</title>
     <link rel="preconnect" href="https://unpkg.com">
-    <link rel="preconnect" href="https://tile.openstreetmap.org">
-    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+    <link rel="preconnect" href="https://tiles.openfreemap.org">
+    <link rel="preconnect" href="https://server.arcgisonline.com">
+    <link rel="preconnect" href="https://a.tile.opentopomap.org">
+    <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.css">
     <link rel="stylesheet" href="./styles.css">
   </head>
   <body>
@@ -192,11 +194,18 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
           </button>
         </div>
+        <div class="map-style-controls" role="group" aria-label="Map style">
+          <button type="button" class="map-style-button selected" data-map-style="streets" aria-pressed="true">Map</button>
+          <button type="button" class="map-style-button" data-map-style="satellite" aria-pressed="false">Satellite</button>
+          <button type="button" class="map-style-button" data-map-style="terrain" aria-pressed="false">Terrain</button>
+          <span class="style-divider" aria-hidden="true"></span>
+          <button type="button" id="3d-button" class="map-3d-button" aria-pressed="false" title="Show extruded buildings in a tilted view">3D</button>
+        </div>
         <div class="map-legend"><span class="legend-line"></span><span id="legend-mode">Cycling route</span><span class="legend-separator"></span><span class="legend-signal"><i></i><i></i><i></i></span><span>Traffic signals</span></div>
-        <div class="map-attribution">Route data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a> · Routing by <a href="https://brouter.de/" target="_blank" rel="noreferrer">BRouter</a></div>
+        <div id="map-attribution" class="map-attribution"><a href="https://openfreemap.org/" target="_blank" rel="noreferrer">© OpenFreeMap</a> · © OpenMapTiles · © OpenStreetMap · <a href="https://brouter.de/" target="_blank" rel="noreferrer">BRouter</a></div>
       </section>
     </main>
-    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://unpkg.com/maplibre-gl@5.6.1/dist/maplibre-gl.js"></script>
     <script src="./app.js"></script>
   </body>
 </html>
